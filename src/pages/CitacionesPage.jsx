@@ -1,6 +1,7 @@
 import { useState, useEffect, useMemo } from 'react'
 import DashboardLayout from '@/components/layout/DashboardLayout'
 import Breadcrumbs from '@/components/shared/Breadcrumbs'
+import { getSocket, initSocket } from '@/services/socketService'
 import {
   listarCitaciones,
   obtenerMetricasCitaciones,
@@ -96,6 +97,53 @@ export default function CitacionesPage() {
   useEffect(() => {
     cargarDatos()
   }, [filtroEstado, fechaDesde, fechaHasta])
+
+  // Suscripción reactiva a eventos en tiempo real vía WebSockets (cambio de estado instantáneo)
+  useEffect(() => {
+    let socket = getSocket()
+    if (!socket) {
+      const token = localStorage.getItem('token')
+      if (token) {
+        socket = initSocket(token)
+      }
+    }
+    if (!socket) return
+
+    const handleCitacionActualizada = (evento) => {
+      if (!evento || !evento.citacionId) return
+
+      // 1. Actualización inmediata inmutable de la lista de citaciones
+      setCitaciones((prev) =>
+        prev.map((c) =>
+          c.id === evento.citacionId
+            ? {
+                ...c,
+                estado: evento.nuevoEstado || c.estado,
+                fecha_respuesta_apoderado: evento.fecha_respuesta_apoderado || c.fecha_respuesta_apoderado,
+                comentario_apoderado: evento.comentario_apoderado ?? c.comentario_apoderado,
+                nueva_fecha_solicitada: evento.nueva_fecha_solicitada ?? c.nueva_fecha_solicitada,
+              }
+            : c
+        )
+      )
+
+      // 2. Refrescar métricas y KPIs en segundo plano
+      obtenerMetricasCitaciones({
+        fecha_desde: fechaDesde || undefined,
+        fecha_hasta: fechaHasta || undefined,
+      })
+        .then((nuevasMetricas) => {
+          if (nuevasMetricas) setMetricas(nuevasMetricas)
+        })
+        .catch(() => {})
+    }
+
+    socket.on('citacion:estado_actualizado', handleCitacionActualizada)
+
+    return () => {
+      socket.off('citacion:estado_actualizado', handleCitacionActualizada)
+    }
+  }, [fechaDesde, fechaHasta])
 
   // Filtrado reactivo en memoria para búsqueda de texto y motivo
   const citacionesFiltradas = useMemo(() => {

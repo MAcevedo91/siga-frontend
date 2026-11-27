@@ -1,5 +1,6 @@
 import { useState, useEffect } from 'react'
 import PropTypes from 'prop-types'
+import { getSocket, initSocket } from '@/services/socketService'
 import {
   obtenerHistorialCitacionesEstudiante,
   descargarActaCitacionPdf,
@@ -67,6 +68,46 @@ export default function TabCitacionesEstudiante({
   useEffect(() => {
     cargarHistorial()
   }, [estudianteId])
+
+  // Suscripción reactiva a cambios de estado en tiempo real vía WebSockets
+  useEffect(() => {
+    let socket = getSocket()
+    if (!socket) {
+      const token = localStorage.getItem('token')
+      if (token) {
+        socket = initSocket(token)
+      }
+    }
+    if (!socket) return
+
+    const handleCitacionActualizada = (evento) => {
+      if (!evento || !evento.citacionId) return
+
+      setCitaciones((prev) => {
+        const existe = prev.some((c) => c.id === evento.citacionId)
+        if (!existe) return prev
+        return prev.map((c) =>
+          c.id === evento.citacionId
+            ? {
+                ...c,
+                estado: evento.nuevoEstado || c.estado,
+                fecha_respuesta_apoderado: evento.fecha_respuesta_apoderado || c.fecha_respuesta_apoderado,
+                comentario_apoderado: evento.comentario_apoderado ?? c.comentario_apoderado,
+                nueva_fecha_solicitada: evento.nueva_fecha_solicitada ?? c.nueva_fecha_solicitada,
+              }
+            : c
+        )
+      })
+
+      if (onActualizado) onActualizado()
+    }
+
+    socket.on('citacion:estado_actualizado', handleCitacionActualizada)
+
+    return () => {
+      socket.off('citacion:estado_actualizado', handleCitacionActualizada)
+    }
+  }, [onActualizado])
 
   const handleDescargarActa = async (citacionId, folio) => {
     try {
